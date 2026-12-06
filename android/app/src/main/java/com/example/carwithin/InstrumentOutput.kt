@@ -34,6 +34,7 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     CFMOTO_62("春风 6.2 寸（实验）", StreamProfile.easyConn(1024, 516, 30, 4500000)),
     CFMOTO_700MT("春风 700MT-ADV（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
     CFMOTO_800MT("春风 800MT（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
+    CFMOTO_800MTX("春风 800MT-X（实验）", StreamProfile.easyConn(800, 944, 30, 3500000, StreamProfile.Transport.CFMOTO_800MTX_TCP)),
     CFMOTO_675SRR("春风 675SRR（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
     CFMOTO_500SR("春风 500SR（实验）", StreamProfile.easyConn(800, 386, 25, 2500000)),
     BENELLI_TRK("贝纳利 TRK 502/702/702X（实验）", StreamProfile.easyConn(1280, 720, 30, 3500000)),
@@ -69,7 +70,7 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
         HONDA_NS150LA, HONDA_NS150GX -> name?.startsWith("DIRECT-go-SDH-", ignoreCase = true) == true
         HONDA_NS125LA -> name?.startsWith("DIRECT-LA-", ignoreCase = true) == true
         ZONGSHEN_RT150E -> name?.startsWith("ZS_", ignoreCase = true) == true
-        CFMOTO_5, CFMOTO_62, CFMOTO_700MT, CFMOTO_800MT, CFMOTO_675SRR, CFMOTO_500SR ->
+        CFMOTO_5, CFMOTO_62, CFMOTO_700MT, CFMOTO_800MT, CFMOTO_800MTX, CFMOTO_675SRR, CFMOTO_500SR ->
             name?.matches(Regex("(?i)(?:DIRECT-)?CFMOTO[-_][A-Za-z0-9-]+")) == true
         BENELLI_TRK, VOGE_DS800X, VOGE_SR150C, ZONTES_368E, ZONTES_368G, ZONTES_703RR, QJ_SRT550, KOVE_450RR_HP -> false
         BROWSER -> false

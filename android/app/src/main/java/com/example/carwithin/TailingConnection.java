@@ -205,6 +205,9 @@ final class TailingConnection implements AutoCloseable {
     private void sendControl(Socket s,int command,int identifier,String json)throws IOException {
         synchronized(s){s.getOutputStream().write(TailingProtocol.message(command,identifier,json));s.getOutputStream().flush();}
     }
+    private void sendControlBytes(Socket s,int command,int identifier,byte[] payload)throws IOException {
+        synchronized(s){s.getOutputStream().write(TailingProtocol.message(command,identifier,payload));s.getOutputStream().flush();}
+    }
     private String display()throws Exception {return display(1);}
     private String display(int mode)throws Exception {
         android.view.WindowManager windows = context.getSystemService(android.view.WindowManager.class);
@@ -229,6 +232,37 @@ final class TailingConnection implements AutoCloseable {
         else if(zeeho())j.put("supportFunctionEx",1073741952);else j.put("supportFunction",128);
         return j.toString();
     }
+    static byte[] easyConnTimeSyncReply(byte[] payload) {
+        int length = Math.max(45, payload == null ? 0 : payload.length);
+        byte[] out = new byte[length];
+        if (payload != null && payload.length > 0) {
+            System.arraycopy(payload, 0, out, 0, Math.min(payload.length, length));
+        }
+        if (payload == null || payload.length < 16) {
+            ByteBuffer head = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN);
+            head.putInt(-2).putInt(0).putInt(1).putInt(0);
+        }
+        String stamp = "";
+        if (payload != null && payload.length >= 16) {
+            int end = Math.min(payload.length, 45);
+            stamp = new String(payload, 16, end - 16, StandardCharsets.UTF_8).replace("\0", "").trim();
+        }
+        int year = 0;
+        if (stamp.length() >= 4) {
+            try { year = Integer.parseInt(stamp.substring(0, 4)); }
+            catch (NumberFormatException ignored) { year = 0; }
+        }
+        boolean echo = payload != null && payload.length >= 16 && !stamp.isEmpty() && (year < 1969 || year > 1971);
+        if (!echo) {
+            long now = System.currentTimeMillis();
+            java.text.SimpleDateFormat formatter = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US);
+            formatter.setTimeZone(TimeZone.getDefault());
+            String text = formatter.format(new Date(now)) + "000000";
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            System.arraycopy(bytes, 0, out, 16, Math.min(29, bytes.length));
+        }
+        return out;
+    }
     private void easyConnControl(Socket socket) throws Exception {
         socket.setSoTimeout(0);
         while (!closed) {
@@ -249,10 +283,15 @@ final class TailingConnection implements AutoCloseable {
                     continue;
                 }
                 case 0x10040,0x10430,0x103b0,0x104a0,0x10630 -> {
-                    if (!profile.hondaWake() && !profile.hondaTft()) continue;
+                    if (!profile.hondaWake() && !profile.hondaTft() && !profile.cfmoto800Mtx()) continue;
+                }
+                case 0x10600 -> {
+                    if (!profile.cfmoto800Mtx()) continue;
+                    sendControlBytes(socket,command+1,request.id(),easyConnTimeSyncReply(request.payload()));
+                    continue;
                 }
                 case 0x10450 -> {
-                    if (!profile.hondaWake() && !profile.hondaTft()) continue;
+                    if (!profile.hondaWake() && !profile.hondaTft() && !profile.cfmoto800Mtx()) continue;
                     long now=System.currentTimeMillis();
                     TimeZone zone=TimeZone.getDefault();
                     java.text.SimpleDateFormat date=new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss:SSS", Locale.ROOT);
@@ -269,15 +308,17 @@ final class TailingConnection implements AutoCloseable {
                         throw new IOException("EasyConn 仪表身份改变");
                     Cipher rsa=Cipher.getInstance("RSA/ECB/PKCS1Padding");
                     rsa.init(Cipher.ENCRYPT_MODE,keys.getPrivate());
-                    response=new JSONObject().put("pxcVersion","1.0.2").put("phoneUUID",phoneId)
+                    JSONObject reply=new JSONObject().put("pxcVersion","1.0.2").put("phoneUUID",phoneId)
                         .put("phoneBrand",Build.BRAND).put("phoneModel",Build.MODEL).put("phoneOs","Android")
                         .put("phoneOsVersion",Build.VERSION.RELEASE).put("package",profile.pxcPackage(context.getPackageName()))
                         .put("versionCode",profile.hondaTft()?100:BuildConfig.VERSION_CODE).put("token",0)
                         .put("pubkey",Base64.encodeToString(keys.getPublic().getEncoded(),Base64.NO_WRAP))
                         .put("encryptedHUID",Base64.encodeToString(rsa.doFinal(identity.getBytes(StandardCharsets.UTF_8)),Base64.NO_WRAP))
                         .put("bluetoothName","CarWithin").put("supportH264IFrame",true)
-                        .put("supportFunction",profile.hondaTft()?info.optInt("supportFunction"):0)
-                        .put("appVersionFingerPrint",profile.hondaTft()?"1.0.0":"carwithin").toString();
+                        .put("supportFunction",profile.cfmoto800Mtx()?128:(profile.hondaTft()?info.optInt("supportFunction"):0))
+                        .put("appVersionFingerPrint",profile.hondaTft()?"1.0.0":"carwithin");
+                    if (profile.cfmoto800Mtx()) reply.put("supportSyncCorrectTime",false);
+                    response=reply.toString();
                     sendControl(socket,command+1,request.id(),response);
                     instrumentIdentity=identity;
                     identified.countDown();
@@ -293,7 +334,7 @@ final class TailingConnection implements AutoCloseable {
                 }
                 default -> {
                     int high=command & 0xff000000;
-                    if ((!profile.hondaTft() && profile.transport()!=StreamProfile.Transport.NS150GX_TCP) ||
+                    if ((!profile.hondaTft() && profile.transport()!=StreamProfile.Transport.NS150GX_TCP && !profile.cfmoto800Mtx()) ||
                         (command & 1)!=0 || high==0x80000000 || high==0x60000000 ||
                         command==0x40010 || command==0x30020 || command==0x30030 ||
                         command==0x30040 || command==0x102b0) continue;
@@ -304,13 +345,22 @@ final class TailingConnection implements AutoCloseable {
     }
 
     static byte[] easyConnCaptureReply(byte[] payload) throws IOException {
+        return easyConnCaptureReply(payload,false);
+    }
+
+    static byte[] easyConnCaptureReply(byte[] payload,boolean cfmoto800Mtx) throws IOException {
         if (payload.length<4) throw new IOException("EasyConn 媒体配置过短");
         ByteBuffer data=ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
         int width=Short.toUnsignedInt(data.getShort()), height=Short.toUnsignedInt(data.getShort());
-        if (width<240 || width>1920 || height<240 || height>1080) throw new IOException("EasyConn 媒体尺寸无效");
+        boolean valid=cfmoto800Mtx
+            ? width>=240 && width<=1920 && height>=240 && height<=1920 && (long)width*height<=1920L*1080L
+            : width>=240 && width<=1920 && height>=240 && height<=1080;
+        if (!valid) throw new IOException("EasyConn 媒体尺寸无效");
+        int alignedWidth=cfmoto800Mtx?(width&~15):(width&~1);
+        int alignedHeight=cfmoto800Mtx?(height&~15):((height+1)&~1);
         int encoder=payload.length>=12?data.getInt(8):2;
         return ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN).putInt(encoder==0?2:encoder)
-            .putShort((short)(width&~1)).putShort((short)((height+1)&~1))
+            .putShort((short)alignedWidth).putShort((short)alignedHeight)
             .put(payload.length>=30?payload[29]:(byte)0).array();
     }
 
@@ -321,7 +371,7 @@ final class TailingConnection implements AutoCloseable {
             byte[] response;
             switch (request.command()) {
                 case 16 -> {
-                    response=easyConnCaptureReply(request.payload());
+                    response=easyConnCaptureReply(request.payload(),profile.cfmoto800Mtx());
                     if (profile.hondaTft() || profile.transport()==StreamProfile.Transport.NS150LA_TCP) {
                         ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN).putInt(0,3);
                         if (!profile.hondaTft() || response[8]==0) response=Arrays.copyOf(response,8);
