@@ -29,7 +29,8 @@ internal val carLifeFrameRates = listOf(20, 30, 60)
 private const val DEFAULT_CARLIFE_FPS = 60
 
 internal enum class CarLifeResolutionMode(val title: String, val note: String) {
-    INSTRUMENT_PROPORTIONAL("车机等比高清", "默认·按当前仪表比例放大"),
+    INSTRUMENT_SMOOTH("车机等比流畅", "推荐·低延迟，适合仪表投屏"),
+    INSTRUMENT_PROPORTIONAL("车机等比高清", "按当前仪表比例放大"),
     PHONE_PROPORTIONAL("手机等比横屏", "按手机屏幕比例自动适配"),
     HD_1080("1920×1080", "16:9 1080p"),
     HD_900("1600×900", "16:9 超清"),
@@ -37,7 +38,7 @@ internal enum class CarLifeResolutionMode(val title: String, val note: String) {
     SD_480("848×480", "原版小屏大字"),
 }
 
-private val DEFAULT_CARLIFE_RESOLUTION_MODE = CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL
+private val DEFAULT_CARLIFE_RESOLUTION_MODE = CarLifeResolutionMode.INSTRUMENT_SMOOTH
 
 internal fun proportionalCanvasSize(
     sourceWidth: Int,
@@ -68,6 +69,11 @@ internal fun resolveCarLifeCanvas(
 ): Pair<Int, Int> = when (mode) {
     CarLifeResolutionMode.PHONE_PROPORTIONAL ->
         proportionalCanvasSize(phoneWidth, phoneHeight, forceLandscape = true)
+    CarLifeResolutionMode.INSTRUMENT_SMOOTH -> {
+        val profile = model.profile
+        if (profile != null) proportionalCanvasSize(profile.width(), profile.height(), forceLandscape = false, maxLong = 1104, maxShort = 720)
+        else proportionalCanvasSize(phoneWidth, phoneHeight, forceLandscape = true, maxLong = 1280, maxShort = 720)
+    }
     CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL -> {
         val profile = model.profile
         if (profile != null) proportionalCanvasSize(profile.width(), profile.height(), forceLandscape = false)
@@ -634,12 +640,14 @@ class ProjectionService : Service() {
         } else null
         val fullAmap = Build.VERSION.SDK_INT >= 29 &&
             getSharedPreferences("android_navigation", MODE_PRIVATE).getBoolean("full_amap", false)
-        val (preferredWidth, preferredHeight) = if (fullAmap) {
+        val portraitInstrument = state.value.model.profile?.let { it.height() > it.width() } == true
+        val (preferredWidth, preferredHeight) = if (fullAmap || portraitInstrument) {
             resolvedCanvasFor(state.value.resolutionMode)
         } else {
             InstrumentOutput.WIDTH to InstrumentOutput.HEIGHT
         }
-        val session = CarLifeSession(state.value.fps, browserSize?.first ?: preferredWidth,
+        val effectiveFps = state.value.model.profile?.let { minOf(state.value.fps, it.fps()) } ?: state.value.fps
+        val session = CarLifeSession(effectiveFps, browserSize?.first ?: preferredWidth,
             browserSize?.second ?: preferredHeight,
             state.value.model == InstrumentModel.BROWSER && state.value.browserSound, host, retryStarterRestart)
         source = session
@@ -1183,7 +1191,11 @@ class ProjectionService : Service() {
         fun enableInstrument(enabled: Boolean) {
             if ((instrumentDecoder != null) == enabled) return
             instrumentDecoder?.release()
-            instrumentDecoder = if (enabled) H264Decoder(this) else null
+            instrumentDecoder = if (enabled) {
+                val profile = state.value.model.profile
+                if (profile != null) H264Decoder(this, profile.width(), profile.height(), profile.fps() + 2)
+                else H264Decoder(this, 960, 960, 30)
+            } else null
             instrumentWaitingForKey = enabled
             preview.clear()
             if (enabled) receiver.execute { requestFrame() }
