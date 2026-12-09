@@ -29,8 +29,8 @@ internal val carLifeFrameRates = listOf(20, 30, 60)
 private const val DEFAULT_CARLIFE_FPS = 60
 
 internal enum class CarLifeResolutionMode(val title: String, val note: String) {
-    INSTRUMENT_SMOOTH("车机等比流畅", "推荐·低延迟，适合仪表投屏"),
-    INSTRUMENT_PROPORTIONAL("车机等比高清", "按当前仪表比例放大"),
+    INSTRUMENT_PROPORTIONAL("车机等比高清", "默认·按当前仪表比例放大"),
+    INSTRUMENT_SMOOTH("车机等比流畅", "低延迟，800MT-X 推荐"),
     PHONE_PROPORTIONAL("手机等比横屏", "按手机屏幕比例自动适配"),
     HD_1080("1920×1080", "16:9 1080p"),
     HD_900("1600×900", "16:9 超清"),
@@ -38,7 +38,11 @@ internal enum class CarLifeResolutionMode(val title: String, val note: String) {
     SD_480("848×480", "原版小屏大字"),
 }
 
-private val DEFAULT_CARLIFE_RESOLUTION_MODE = CarLifeResolutionMode.INSTRUMENT_SMOOTH
+private val DEFAULT_CARLIFE_RESOLUTION_MODE = CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL
+
+internal fun defaultCarLifeResolutionMode(model: InstrumentModel): CarLifeResolutionMode =
+    if (model == InstrumentModel.CFMOTO_800MTX) CarLifeResolutionMode.INSTRUMENT_SMOOTH
+    else DEFAULT_CARLIFE_RESOLUTION_MODE
 
 internal fun proportionalCanvasSize(
     sourceWidth: Int,
@@ -71,8 +75,11 @@ internal fun resolveCarLifeCanvas(
         proportionalCanvasSize(phoneWidth, phoneHeight, forceLandscape = true)
     CarLifeResolutionMode.INSTRUMENT_SMOOTH -> {
         val profile = model.profile
-        if (profile != null) proportionalCanvasSize(profile.width(), profile.height(), forceLandscape = false, maxLong = 1104, maxShort = 720)
-        else proportionalCanvasSize(phoneWidth, phoneHeight, forceLandscape = true, maxLong = 1280, maxShort = 720)
+        if (profile != null) {
+            val maxLong = maxOf(1104, maxOf(profile.width(), profile.height())).coerceAtMost(1920)
+            val maxShort = maxOf(720, minOf(profile.width(), profile.height())).coerceAtMost(1080)
+            proportionalCanvasSize(profile.width(), profile.height(), forceLandscape = false, maxLong = maxLong, maxShort = maxShort)
+        } else proportionalCanvasSize(phoneWidth, phoneHeight, forceLandscape = true, maxLong = 1280, maxShort = 720)
     }
     CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL -> {
         val profile = model.profile
@@ -291,9 +298,10 @@ class ProjectionService : Service() {
         val savedName = settings.getString("model", null)
         val savedModel = if (savedName == "PHONE") InstrumentModel.BROWSER
             else InstrumentModel.entries.find { it.name == savedName }
-        val savedResKey = settings.getString("carlife_resolution_mode", null)
-        val savedResMode = CarLifeResolutionMode.entries.find { it.name == savedResKey } ?: DEFAULT_CARLIFE_RESOLUTION_MODE
         val initialModel = savedModel ?: state.value.model
+        val savedResKey = settings.getString("carlife_resolution_mode", null)
+        val savedResMode = CarLifeResolutionMode.entries.find { it.name == savedResKey }
+            ?: defaultCarLifeResolutionMode(initialModel)
         val (phoneW, phoneH) = phoneScreenSize()
         val (canvasW, canvasH) = resolveCarLifeCanvas(savedResMode, initialModel, phoneW, phoneH)
         mutableState.update {
@@ -375,9 +383,12 @@ class ProjectionService : Service() {
         if (state.value.model == model) return
         if (state.value.model.usesThinkerRide) thinkerRideScanner.stop()
         if (state.value.model.usesEasyConnBle) easyConnBleScanner.stop()
-        val (canvasW, canvasH) = resolvedCanvasFor(state.value.resolutionMode, model)
+        val mode = if (settings.getString("carlife_resolution_mode", null) == null) {
+            defaultCarLifeResolutionMode(model)
+        } else state.value.resolutionMode
+        val (canvasW, canvasH) = resolvedCanvasFor(mode, model)
         mutableState.update {
-            it.copy(model = model, resolvedCanvasWidth = canvasW, resolvedCanvasHeight = canvasH,
+            it.copy(model = model, resolutionMode = mode, resolvedCanvasWidth = canvasW, resolvedCanvasHeight = canvasH,
                 peers = emptyList(), connection = "仪表未连接", output = "投屏未开始")
         }
         vehicleBle.useSize(model)
@@ -640,13 +651,15 @@ class ProjectionService : Service() {
         } else null
         val fullAmap = Build.VERSION.SDK_INT >= 29 &&
             getSharedPreferences("android_navigation", MODE_PRIVATE).getBoolean("full_amap", false)
-        val portraitInstrument = state.value.model.profile?.let { it.height() > it.width() } == true
-        val (preferredWidth, preferredHeight) = if (fullAmap || portraitInstrument) {
+        val usesPortraitDefault = state.value.model == InstrumentModel.CFMOTO_800MTX
+        val (preferredWidth, preferredHeight) = if (fullAmap || usesPortraitDefault) {
             resolvedCanvasFor(state.value.resolutionMode)
         } else {
             InstrumentOutput.WIDTH to InstrumentOutput.HEIGHT
         }
-        val effectiveFps = state.value.model.profile?.let { minOf(state.value.fps, it.fps()) } ?: state.value.fps
+        val effectiveFps = if (state.value.model == InstrumentModel.CFMOTO_800MTX) {
+            state.value.model.profile?.let { minOf(state.value.fps, it.fps()) } ?: state.value.fps
+        } else state.value.fps
         val session = CarLifeSession(effectiveFps, browserSize?.first ?: preferredWidth,
             browserSize?.second ?: preferredHeight,
             state.value.model == InstrumentModel.BROWSER && state.value.browserSound, host, retryStarterRestart)

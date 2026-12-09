@@ -18,7 +18,12 @@ class PortraitCanvasAndDecoderTest {
     }
 
     @Test
-    fun smoothAndHighResCarLifeCanvasesMatch800MtxPortraitGeometry() {
+    fun smoothAndHighResCarLifeCanvasesMatch800MtxPortraitAndKeepOtherDefaultsUnchanged() {
+        assertEquals(CarLifeResolutionMode.INSTRUMENT_SMOOTH, defaultCarLifeResolutionMode(InstrumentModel.CFMOTO_800MTX))
+        assertEquals(CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL, defaultCarLifeResolutionMode(InstrumentModel.ZONGSHEN_RT150E))
+        assertEquals(CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL, defaultCarLifeResolutionMode(InstrumentModel.KOVE_800X_HARD))
+        assertEquals(CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL, defaultCarLifeResolutionMode(InstrumentModel.NINEBOT_FIVE))
+
         assertEquals(
             672 to 1104,
             resolveCarLifeCanvas(CarLifeResolutionMode.INSTRUMENT_SMOOTH, InstrumentModel.CFMOTO_800MTX, 1080, 2400),
@@ -26,6 +31,18 @@ class PortraitCanvasAndDecoderTest {
         assertEquals(
             1080 to 1776,
             resolveCarLifeCanvas(CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL, InstrumentModel.CFMOTO_800MTX, 1080, 2400),
+        )
+        assertEquals(
+            1280 to 720,
+            resolveCarLifeCanvas(CarLifeResolutionMode.INSTRUMENT_SMOOTH, InstrumentModel.CFMOTO_800MT, 1080, 2400),
+        )
+        assertEquals(
+            1600 to 768,
+            resolveCarLifeCanvas(CarLifeResolutionMode.INSTRUMENT_SMOOTH, InstrumentModel.ZEEHO_AE3, 1080, 2400),
+        )
+        assertEquals(
+            1920 to 904,
+            resolveCarLifeCanvas(CarLifeResolutionMode.INSTRUMENT_SMOOTH, InstrumentModel.ZEEHO_AE4I, 1080, 2400),
         )
     }
 
